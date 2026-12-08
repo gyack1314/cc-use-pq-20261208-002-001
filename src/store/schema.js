@@ -1,4 +1,60 @@
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+export const custodyTables = [
+  'CREATE TABLE custody_volumes (',
+  '  name TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, capacity_bytes INTEGER NOT NULL,',
+  '  attached INTEGER NOT NULL, attached_at INTEGER NOT NULL, detached_at INTEGER,',
+  '  last_used_at INTEGER NOT NULL DEFAULT 0',
+  ') STRICT;',
+  'CREATE TABLE volume_packages (',
+  '  volume TEXT NOT NULL, package TEXT NOT NULL, present INTEGER NOT NULL,',
+  '  bytes INTEGER NOT NULL, checked_at INTEGER NOT NULL,',
+  '  PRIMARY KEY (volume, package)',
+  ') STRICT;',
+  'CREATE TABLE handoffs (',
+  '  id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,',
+  '  state TEXT NOT NULL CHECK (state IN (',
+  "    'open','dispatched','partial','acknowledged','cancelled')),",
+  '  scope TEXT NOT NULL, limit_bytes INTEGER NOT NULL, reserved_bytes INTEGER NOT NULL,',
+  '  volume TEXT, primary_package TEXT',
+  ') STRICT;',
+  'CREATE TABLE archive_packages (',
+  '  id TEXT PRIMARY KEY, handoff TEXT NOT NULL UNIQUE, name TEXT NOT NULL UNIQUE,',
+  '  created_at INTEGER NOT NULL, bytes INTEGER NOT NULL, item_count INTEGER NOT NULL,',
+  '  manifest_digest TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN (',
+  "    'open','dispatched','partial','acknowledged','archived')),",
+  '  volume TEXT, dispatched_at INTEGER, acknowledged_at INTEGER,',
+  '  FOREIGN KEY (handoff) REFERENCES handoffs(id)',
+  ') STRICT;',
+  'CREATE INDEX packages_by_state ON archive_packages(state);',
+  'CREATE TABLE package_items (',
+  '  package TEXT NOT NULL, device INTEGER NOT NULL, marker INTEGER NOT NULL, sequence INTEGER NOT NULL,',
+  '  digest TEXT NOT NULL, bytes INTEGER NOT NULL, acked_at INTEGER, ack_volume TEXT,',
+  '  PRIMARY KEY (package, device, marker, sequence),',
+  '  FOREIGN KEY (package) REFERENCES archive_packages(id)',
+  ') STRICT;',
+  'CREATE INDEX package_items_by_frame ON package_items(device, marker, sequence);',
+  'CREATE TABLE returns (',
+  '  id TEXT PRIMARY KEY, package TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,',
+  "  state TEXT NOT NULL CHECK (state IN ('open','complete')),",
+  '  bytes INTEGER NOT NULL, item_count INTEGER NOT NULL, returned_count INTEGER NOT NULL DEFAULT 0',
+  ') STRICT;',
+  'CREATE INDEX returns_by_package ON returns(package);',
+  'CREATE TABLE return_items (',
+  '  return_id TEXT NOT NULL, device INTEGER NOT NULL, marker INTEGER NOT NULL, sequence INTEGER NOT NULL,',
+  '  digest TEXT NOT NULL, bytes INTEGER NOT NULL, returned_at INTEGER,',
+  '  PRIMARY KEY (return_id, device, marker, sequence),',
+  '  FOREIGN KEY (return_id) REFERENCES returns(id)',
+  ') STRICT;'
+];
+
+export const upgradeV1 = [
+  'ALTER TABLE frames ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0;',
+  "ALTER TABLE frames ADD COLUMN storage TEXT NOT NULL DEFAULT 'hot' CHECK (storage IN ('hot','pending','archived','returned'));",
+  'UPDATE frames SET bytes = length(raw);',
+  'CREATE INDEX frames_by_storage ON frames(storage, received_at);',
+  ...custodyTables
+].join('\n');
 
 export const schema = [
   'CREATE TABLE deployment (id INTEGER PRIMARY KEY CHECK (id = 1), config TEXT NOT NULL) STRICT;',
@@ -10,8 +66,9 @@ export const schema = [
   ') STRICT;',
   'CREATE TABLE frames (',
   '  device INTEGER NOT NULL, marker INTEGER NOT NULL, sequence INTEGER NOT NULL,',
-  '  received_at INTEGER NOT NULL, sent_at INTEGER NOT NULL, digest TEXT NOT NULL, raw BLOB NOT NULL,',
-  '  receipt TEXT NOT NULL, PRIMARY KEY (device, marker, sequence),',
+  '  received_at INTEGER NOT NULL, sent_at INTEGER NOT NULL, digest TEXT NOT NULL,',
+  "  bytes INTEGER NOT NULL, storage TEXT NOT NULL DEFAULT 'hot' CHECK (storage IN ('hot','pending','archived','returned')),",
+  '  raw BLOB, receipt TEXT NOT NULL, PRIMARY KEY (device, marker, sequence),',
   '  FOREIGN KEY (device, marker) REFERENCES boots(device, marker)',
   ') STRICT;',
   'CREATE TABLE spools (',
@@ -30,6 +87,7 @@ export const schema = [
   'CREATE INDEX samples_by_station_time ON samples(station, captured_at);',
   'CREATE INDEX samples_by_time ON samples(captured_at);',
   'CREATE INDEX frames_by_device_arrival ON frames(device, received_at);',
+  'CREATE INDEX frames_by_storage ON frames(storage, received_at);',
   'CREATE INDEX samples_by_device_channel_time ON samples(device, channel, captured_at);',
   'CREATE TABLE recovery_plans (',
   '  id TEXT PRIMARY KEY, device INTEGER NOT NULL, marker INTEGER NOT NULL, opened_at INTEGER NOT NULL,',
@@ -68,9 +126,9 @@ export const schema = [
   '  resolved_at INTEGER, outcome TEXT, note TEXT,',
   '  FOREIGN KEY (recipient, bulletin) REFERENCES deliveries(recipient, bulletin)',
   ') STRICT;',
+  ...custodyTables,
   'CREATE TABLE audit (',
   '  id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, reference TEXT NOT NULL,',
   '  detail TEXT NOT NULL',
   ') STRICT;'
 ].join('\n');
-

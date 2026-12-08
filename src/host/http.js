@@ -21,7 +21,12 @@ const GET = new Map([
   ['/v1/devices', 'deviceReadiness'],
   ['/v1/trace', 'trace'],
   ['/v1/bulletin', 'bulletin'],
-  ['/v1/evidence-pack', 'evidenceBundle']
+  ['/v1/evidence-pack', 'evidenceBundle'],
+  ['/v1/capacity', 'capacity'],
+  ['/v1/volumes', 'volumes'],
+  ['/v1/handoffs', 'handoffInfo'],
+  ['/v1/handoffs/plan', 'handoffPlan'],
+  ['/v1/returns', 'returnInfo']
 ]);
 const POST = new Map([
   ['/v1/surveys', 'survey'],
@@ -33,7 +38,14 @@ const POST = new Map([
   ['/v1/settlements', 'settle'],
   ['/v1/recovery', 'requestRecovery'],
   ['/v1/recovery/unavailable', 'recordUnavailable'],
-  ['/v1/recovery/cancel', 'cancelRecovery']
+  ['/v1/recovery/cancel', 'cancelRecovery'],
+  ['/v1/volumes/attach', 'attachVolume'],
+  ['/v1/volumes/detach', 'detachVolume'],
+  ['/v1/handoffs', 'handoff'],
+  ['/v1/handoffs/dispatch', 'dispatchHandoff'],
+  ['/v1/handoffs/acknowledge', 'acknowledgeHandoff'],
+  ['/v1/returns', 'requestReturn'],
+  ['/v1/returns/receive', 'receiveReturn']
 ]);
 const NUMBER_FIELDS = new Set([
   'at', 'asOf', 'from', 'to', 'start', 'device', 'boot', 'sequence', 'limit', 'after', 'bulletin', 'lookbackMs', 'freshMs'

@@ -8,6 +8,7 @@
     "leaseMs": 1000,
     "retryBaseMs": 1000,
     "retryLimit": 3,
+    "hotBytes": 4096,
     "reaches": [
       {
         "id": "bend",

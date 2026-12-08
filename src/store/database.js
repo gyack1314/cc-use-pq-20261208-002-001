@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
-import { schema, SCHEMA_VERSION } from './schema.js';
+import { schema, SCHEMA_VERSION, upgradeV1 } from './schema.js';
 import { canonical, fail } from '../support/values.js';
+import { normalizeConfig } from '../survey/deployment.js';
 
 export class StationStore {
   constructor(path) {
@@ -13,6 +14,9 @@ export class StationStore {
         if (version === 0) {
           this.db.exec(schema);
           this.db.exec('PRAGMA user_version = ' + SCHEMA_VERSION);
+        } else if (version === 1 && SCHEMA_VERSION === 2) {
+          this.db.exec(upgradeV1);
+          this.db.exec('PRAGMA user_version = 2');
         } else if (version !== SCHEMA_VERSION) {
           fail('schema-version', 'unsupported station database version', 500);
         }
@@ -64,7 +68,7 @@ export class StationStore {
     if (!row) {
       fail('station-unconfigured', 'configure the station before this operation', 409);
     }
-    return JSON.parse(row.config);
+    return normalizeConfig(JSON.parse(row.config));
   }
 
   audit(at, kind, reference, detail) {

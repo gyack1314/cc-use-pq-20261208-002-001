@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { listener } from '../src/host/http.js';
 import { canonical, digest } from '../src/support/values.js';
@@ -74,3 +77,28 @@ test('portable evidence verifies raw samples and projection after transfer', asy
   assert.equal((await call(route.replace('bend-upper', 'unknown'))).status, 404);
 });
 
+
+test('custody routes expose plans, volumes and acknowledgement over the local listener', async (t) => {
+  const rig = testStation(t);
+  const folder = mkdtempSync(join(tmpdir(), 'riverwatch-http-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const call = await web(t, rig.station);
+  const missing = await call('/v1/handoffs?id=none');
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).error, 'missing-handoff');
+  const attach = await call('/v1/volumes/attach', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'left', path: folder })
+  });
+  assert.equal(attach.status, 200);
+  assert.deepEqual((await attach.json()).packages, []);
+  const plan = await call('/v1/handoffs/plan?scope=reach&reach=bend');
+  assert.equal(plan.status, 200);
+  assert.equal((await plan.json()).scope.mode, 'reach');
+  const capacity = await call('/v1/capacity');
+  assert.equal((await capacity.json()).hot.limitBytes, 4096);
+  const unknown = await call('/v1/volumes/detach', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'other' })
+  });
+  assert.equal(unknown.status, 404);
+});

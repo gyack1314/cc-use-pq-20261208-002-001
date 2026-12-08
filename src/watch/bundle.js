@@ -2,7 +2,7 @@ import { canonical, digest, fail, integer, list, oneOf, shape, word } from '../s
 import { decodeFrame } from '../wire/burst.js';
 import { eventTime } from '../receiver/clock.js';
 import { interpret, surveyAt } from '../survey/catalog.js';
-import { frameEvidence } from '../receiver/intake.js';
+import { archivedFrameEvidence } from '../receiver/intake.js';
 import { traceWindow } from './trace.js';
 
 function frameId({ device, boot, sequence }) {
@@ -32,12 +32,17 @@ export function exportBundle(store, config, input) {
   const frames = new Map();
   const clocks = new Map();
   const surveys = new Map();
+  if (trace.evidence.some(({ readable }) => !readable)) {
+    fail('evidence-half-missing', 'an original in this window is neither hot nor readable from custody', 409);
+  }
   for (const pointer of trace.evidence) {
     const frameKey = frameId(pointer);
     const bootKey = clockId(pointer);
     if (!frames.has(frameKey)) {
-      const frame = frameEvidence(store, pointer.device, pointer.boot, pointer.sequence);
+      const frame = archivedFrameEvidence(store, pointer.device, pointer.boot, pointer.sequence);
       frames.set(frameKey, { key: frameKey, ...frame });
+      // Archived or returned originals are read from custody for the proof but do not
+      // enter the sealed-evidence identity set a second time.
     }
     if (!clocks.has(bootKey)) {
       clocks.set(bootKey, { key: bootKey, ...portableClock(store, pointer) });
@@ -135,7 +140,7 @@ function provePayload(pack) {
   shape(collecting, ['slotMs', 'minimumSlots', 'sealedAt'], [], 'collection rules');
   shape(sealed, [
     'reach', 'start', 'end', 'station', 'metric', 'signal', 'qualified', 'observed', 'rejectedAtSeal', 'evidence'
-  ], [], 'sealed evidence');
+  ], ['originalAvailable', 'missingOriginals', 'custody', 'lateSinceSeal'], 'sealed evidence');
   word(sealed.reach, 'reach');
   word(sealed.station, 'station');
   oneOf(sealed.metric, ['stage', 'rain'], 'metric');

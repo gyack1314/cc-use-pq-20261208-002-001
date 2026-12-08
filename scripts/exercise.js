@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RiverStation } from '../src/host/station.js';
@@ -12,6 +12,8 @@ const deployment = JSON.parse(readFileSync(new URL('../fixtures/riverbend.json',
 const start = deployment.deployment.startAt;
 const folder = mkdtempSync(join(tmpdir(), 'riverwatch-'));
 const path = join(folder, 'station.sqlite');
+const custody = join(folder, 'custody-left');
+mkdirSync(custody);
 let now = start;
 let station;
 let server;
@@ -92,13 +94,38 @@ try {
   await call('settlements', { recipient: 'east-desk', token: assigned.token, outcome: 'ack' });
   const delivery = (await call('deliveries?recipient=east-desk')).items[0];
   assert.equal(delivery.state, 'acknowledged');
+  const attached = await call('volumes/attach', { name: 'left', path: custody });
+  assert.deepEqual(attached.packages, []);
+  const handoff = await call('handoffs', { scope: 'reach', reach: 'bend', limitBytes: 1024, id: 'gauge-buffer' }, 201);
+  const dispatched = await call('handoffs/dispatch', { id: handoff.handoff.id });
+  assert.equal(dispatched.dispatched, true);
+  const listed = handoff.handoff.package.items.map(({ key }) => key.split('/').map(Number));
+  const ack = await call('handoffs/acknowledge', {
+    id: handoff.handoff.id,
+    frames: listed.map(([device, boot, sequence]) => ({ device, boot, sequence }))
+  });
+  assert.equal(ack.handoff.state, 'acknowledged');
+  assert.throws(() => station.frameInfo({ device: 42, boot: 8, sequence: 0 }), { code: 'frame-handoff' });
+  const ret = await call('returns', { package: handoff.handoff.package.id }, 201);
+  const delivered = await call('returns/receive', {
+    id: ret.request.id,
+    frames: ret.request.frames.map(({ key }) => {
+      const [device, boot, sequence] = key.split('/').map(Number);
+      return { device, boot, sequence };
+    })
+  });
+  assert.equal(delivered.state, 'complete');
+  const restored = await call('evidence-pack?reach=bend&start=' + start + '&station=bend-lower&metric=stage');
+  assert.equal(verifyBundle(restored).observed, 810);
   console.log(JSON.stringify({
     reach: bend.reach,
     sealedSignal: bend.signal,
     lateArchived: trace.lateSinceSeal.total,
     recoveredFrames: disposition.recovered,
     evidenceSha256: bundle.sha256,
-    dutyReceipt: delivery.state
+    dutyReceipt: delivery.state,
+    handedOffFrames: ack.changed.length,
+    restoredFrames: delivered.changed.length
   }));
 } finally {
   await stopHost();

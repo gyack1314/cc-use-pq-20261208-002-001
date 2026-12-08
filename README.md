@@ -4,7 +4,7 @@
 
 ## 本地启动
 
-运行环境为 Node.js 22.23.4、npm 10.9.9 和 Node 内置 SQLite。项目不依赖外部服务和第三方包。下面的部署文件是合成水文数据，可用于独立数据库。所有时间均采用 Unix 毫秒的整数，时窗首端包含、末端排除。
+运行环境为 Node.js 22.23.4、npm 10.9.9 和 Node 内置 SQLite。部署中的 `hotBytes` 是热存硬上限，`recoveryFrameBytes`（可选，默认 130）为未闭合补帧工单中每帧预留的字节。项目不依赖外部服务和第三方包。下面的部署文件是合成水文数据，可用于独立数据库。所有时间均采用 Unix 毫秒的整数，时窗首端包含、末端排除。
 
 ```sh
 npm test
@@ -74,7 +74,28 @@ npm start -- station.sqlite 8080
 | GET `/v1/deliveries`、`/v1/attempts` | 查看席位投递，或指定 `recipient, bulletin` 查看认领与签收记录 |
 | GET `/v1/bulletin` | 按 `bulletin` 查封窗依据与各席位投递状态 |
 | GET `/v1/trace`、`/v1/evidence-pack` | `reach, start, station, metric`，查询封窗所用槽位或导出证据包 |
+| POST `/v1/volumes/attach`、`/v1/volumes/detach` | `name, path` 或 `name`，接入/退出轮换保管目录并回读已有档包与剩余容量 |
+| GET `/v1/volumes` | 按可选 `name` 查看两套保管目录的档包、已用与剩余字节 |
+| GET `/v1/capacity` | 热存硬上限、已用、回收预留与退回原件字节 |
+| GET `/v1/handoffs/plan` | `scope` 及 `reach` 或 `windowStart, windowEnd`，列出可移出、待封窗与已被预留的原件 |
+| POST `/v1/handoffs` | `scope, limitBytes` 及可选 `id, reach, windowStart, windowEnd, volume`，按范围生成档包清单 |
+| GET `/v1/handoffs` | `id`，查看清单及逐条确认状态 |
+| POST `/v1/handoffs/dispatch` | `id` 及可选 `volume`，把清单写入保管目录 |
+| POST `/v1/handoffs/acknowledge` | `id, frames` 及可选 `volume, manifestDigest`，逐条确认；确认完整后才退出热存 |
+| POST `/v1/returns` | `package` 及可选 `id, frames`，申请回取某档包原件 |
+| POST `/v1/returns/receive` | `id, frames` 及可选 `volume`，保管机回送原件，按原帧身份校验 |
+| GET `/v1/returns` | `id`，查看回取进度与仍缺的原件 |
 | GET `/v1/audit` | 可按 `kind, after, limit` 读取业务留痕 |
+
+## 容量、移交与原件回取
+
+热存以实际字节计量，部署以 `hotBytes` 设硬上限。接收新帧前先计算在库热存字节与未闭合补帧工单的预留（每帧 `recoveryFrameBytes`，默认 130 字节）；会突破上限的接收以 `hot-capacity` 拒绝并保留可用空间给回收中的原件。为未封窗收集中的帧不会被打包，直到该窗封存。
+
+移交按范围选帧而非按到达时间，因此一个跨越多个窗口或巡检查询的帧可继续支撑那些窗口的证据。同一原件同一时刻只属于一个未确认档包；重叠的移交请求得到 `handoff-empty` 或把该帧列为已预留，避免一份确认释放另一份的证据。未确认清单的帧不会退出热存：只有逐条确认且字节已写入保管目录的原件才被置为已归档；半包、重复确认与跨盘确认都按原凭证幂等处理。
+
+两套轮换保管目录在接入时各自回报已有档包与剩余容量。档包身份由清单指纹确定，不绑定具体盘；接入另一盘不改写已确认关系，任一盘退出也不使另一盘的确认或在途预约失去身份。归档原件以帧身份（设备、启动、序号与字节摘要）校验，同名但不同字节的文件被拒绝，不会顶替已有原件，也不会作为新观测参与河段值守。回送内容可乱序分批到达，逐条完成后才结束申请。
+
+封窗追索会报告每条证据的原件是否仍在热存、是否可离读取档以及所在盘，缺任一条时证据包无法无缺地生成。已回取的原件重新支持原警情与签收的离线核验。
 
 证据包包含封窗选用的一处测站单项证据、涉及的帧、检定和时钟。离线运行 `node src/host/cli.js verify EVIDENCE.json` 可对照包内原始帧核验测量归槽、检定以及合计值。包的指纹用于检查传输完整性，来源可信性由交接双方确认。封窗后的补传单独显示在追索摘要和观测账。
 

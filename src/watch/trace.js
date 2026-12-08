@@ -1,5 +1,6 @@
 import { digest, fail, integer, oneOf, positiveLimit, shape, word } from '../support/values.js';
 import { decodeFrame } from '../wire/burst.js';
+import { locateFrame } from '../custody/volumes.js';
 
 function storedWindow(store, reach, start) {
   const row = store.get('SELECT * FROM sealed_windows WHERE reach = ? AND start = ?', reach, start);
@@ -17,6 +18,21 @@ function referencedFrame(store, pointer) {
   if (!frame) {
     fail('evidence-missing', 'sealed evidence references a missing frame', 500);
   }
+  if (frame.raw === null) {
+    const held = locateFrame(store, pointer.device, pointer.boot, pointer.sequence, frame.digest);
+    if (held === null) {
+      return { frame, decoded: null, held: null };
+    }
+    if (held.digest !== frame.digest) {
+      fail('evidence-digest', 'custody bytes differ from the archived frame', 500);
+    }
+    return {
+      frame,
+      held,
+      decoded: decodeFrame(Buffer.from(held.base64, 'base64')),
+      readable: true
+    };
+  }
   const raw = Buffer.from(frame.raw);
   if (digest(raw) !== frame.digest) {
     fail('evidence-digest', 'archived frame digest does not match', 500);
@@ -25,11 +41,24 @@ function referencedFrame(store, pointer) {
   if (decoded.device !== pointer.device || decoded.boot !== pointer.boot || decoded.sequence !== pointer.sequence) {
     fail('evidence-mismatch', 'archived frame identity does not match the sealed evidence', 500);
   }
-  return { frame, decoded };
+  return { frame, decoded, readable: true };
 }
 
 function checkCandidate(store, pointer) {
   const { frame, decoded } = referencedFrame(store, pointer);
+  if (decoded === null) {
+    // The desk still sees the selected observation and which original is missing; only
+    // evidence-pack export refuses to build an apparently complete proof.
+    return {
+      ...pointer,
+      raw: null,
+      flags: null,
+      frameFingerprint: frame.digest,
+      receivedAt: frame.received_at,
+      originalAvailable: false,
+      readable: false
+    };
+  }
   const sample = decoded.samples.find((entry) => entry.channel === pointer.channel && entry.tick === pointer.tick);
   const observation = store.get(
     'SELECT * FROM samples WHERE device = ? AND marker = ? AND channel = ? AND tick = ?',
@@ -46,7 +75,9 @@ function checkCandidate(store, pointer) {
     raw: sample.raw,
     flags: sample.flags,
     frameFingerprint: frame.digest,
-    receivedAt: frame.received_at
+    receivedAt: frame.received_at,
+    originalAvailable: true,
+    readable: true
   };
 }
 
@@ -79,6 +110,11 @@ export function traceWindow(store, input) {
     observed: measure.observed,
     rejectedAtSeal: measure.rejected,
     evidence,
+    originalAvailable: evidence.every(({ originalAvailable: available }) => available),
+    missingOriginals: evidence.filter(({ readable }) => !readable)
+      .map((pointer) => [pointer.device, pointer.boot, pointer.sequence].join('/')),
+    custody: evidence.map((pointer) => ({ key: [pointer.device, pointer.boot, pointer.sequence].join('/'),
+      readable: pointer.readable, originalAvailable: pointer.originalAvailable })),
     lateSinceSeal: { total: corrections.observations, calibrated: corrections.usable ?? 0 }
   };
 }

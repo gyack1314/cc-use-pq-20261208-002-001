@@ -12,6 +12,12 @@ import { exportBundle } from '../watch/bundle.js';
 import { closeWindows, windowsForReach } from '../watch/seal.js';
 import { dashboard, preview } from '../watch/desk.js';
 import { attemptHistory, claim, deliveryHistory, settle } from '../dispatch/outbox.js';
+import { attachVolume, detachVolume, volumeReport } from '../custody/volumes.js';
+import {
+  acknowledgeHandoff as acknowledgeHandoffOp, createHandoff, dispatchHandoff as dispatchHandoffOp,
+  handoffPlan, hotCapacity, releaseAcknowledged, viewHandoff
+} from '../custody/handoff.js';
+import { requestReturn as requestReturnOp, returnInfo as returnInfoOp, submitReturn } from '../custody/returns.js';
 import { fail, integer, shape } from '../support/values.js';
 
 export class RiverStation {
@@ -168,6 +174,78 @@ export class RiverStation {
 
   attempts(input) {
     return this.readQuery(attemptHistory, input);
+  }
+
+  attachVolume(input) {
+    const now = this.now();
+    return this.store.transaction(() => attachVolume(this.store, input, now));
+  }
+
+  detachVolume(input) {
+    const now = this.now();
+    return this.store.transaction(() => detachVolume(this.store, input, now));
+  }
+
+  volumes(input) {
+    return this.store.transaction(() => volumeReport(this.store, input), 'read');
+  }
+
+  handoff(input) {
+    const now = this.now();
+    return this.store.transaction(() => createHandoff(this.store, this.store.config(), input, now));
+  }
+
+  dispatchHandoff(input) {
+    const now = this.now();
+    return this.store.transaction(() => dispatchHandoffOp(this.store, this.store.config(), input, now));
+  }
+
+  acknowledgeHandoff(input) {
+    const now = this.now();
+    return this.store.transaction(() => {
+      const result = acknowledgeHandoffOp(this.store, this.store.config(), input, now);
+      const released = releaseAcknowledged(this.store, now);
+      const row = this.store.get('SELECT * FROM handoffs WHERE id = ?', input.id);
+      return { ...result, handoff: viewHandoff(this.store, row), released };
+    });
+  }
+
+  handoffInfo(input) {
+    shape(input, ['id'], [], 'handoff lookup');
+    return this.store.transaction(() => {
+      const row = this.store.get('SELECT * FROM handoffs WHERE id = ?', input.id);
+      if (!row) {
+        fail('missing-handoff', 'no handoff has this id', 404);
+      }
+      return viewHandoff(this.store, row);
+    }, 'read');
+  }
+
+  handoffPlan(input) {
+    return this.store.transaction(
+      () => handoffPlan(this.store, this.store.config(), input), 'read'
+    );
+  }
+
+  capacity() {
+    return this.store.transaction(
+      () => ({ hot: hotCapacity(this.store, this.store.config()), volumes: volumeReport(this.store, {}).volumes }),
+      'read'
+    );
+  }
+
+  requestReturn(input) {
+    const now = this.now();
+    return this.store.transaction(() => requestReturnOp(this.store, input, now));
+  }
+
+  receiveReturn(input) {
+    const now = this.now();
+    return this.store.transaction(() => submitReturn(this.store, this.store.config(), input, now));
+  }
+
+  returnInfo(input) {
+    return this.store.transaction(() => returnInfoOp(this.store, input), 'read');
   }
 
   close() {

@@ -2,6 +2,21 @@ import { canonical, distinct, fail, integer, list, shape, word } from '../suppor
 
 const MINUTE = 60000;
 const DAY = 24 * 60 * MINUTE;
+const RECOVERY_FRAME_BYTES = 130;
+// Deployments recorded before hot storage was metered keep serving under a stable
+// default bound rather than running without a limit after an in-place upgrade.
+export const LEGACY_HOT_BYTES = 64 * 1024 * 1024;
+
+export function normalizeConfig(config) {
+  if (config.hotBytes !== undefined) {
+    return config;
+  }
+  return {
+    ...config,
+    hotBytes: LEGACY_HOT_BYTES,
+    recoveryFrameBytes: config.recoveryFrameBytes ?? RECOVERY_FRAME_BYTES
+  };
+}
 
 function readReach(reach) {
   shape(reach, [
@@ -49,7 +64,7 @@ function readRecipients(values, reachIds) {
 export function validateDeployment(config) {
   shape(config, [
     'startAt', 'windowMs', 'slotMs', 'latenessMs', 'maxFutureMs', 'leaseMs',
-    'retryBaseMs', 'retryLimit', 'reaches', 'recipients'
+    'retryBaseMs', 'retryLimit', 'hotBytes', 'reaches', 'recipients'
   ], [], 'deployment');
   const windowMs = integer(config.windowMs, 'window duration', MINUTE, DAY);
   const slotMs = integer(config.slotMs, 'sample slot duration', 1000, windowMs);
@@ -64,6 +79,7 @@ export function validateDeployment(config) {
       fail('invalid-config', 'minimum slots cannot fit in the window: ' + policy.id);
     }
   }
+  const hotBytes = integer(config.hotBytes, 'hot storage byte limit', 1024, Number.MAX_SAFE_INTEGER);
   return {
     startAt, windowMs, slotMs,
     latenessMs: integer(config.latenessMs, 'lateness budget', 0, 2 * DAY),
@@ -71,6 +87,9 @@ export function validateDeployment(config) {
     leaseMs: integer(config.leaseMs, 'duty lease', 1000, 30 * MINUTE),
     retryBaseMs: integer(config.retryBaseMs, 'retry delay', 1000, 10 * MINUTE),
     retryLimit: integer(config.retryLimit, 'delivery attempts', 1, 12),
+    hotBytes,
+    recoveryFrameBytes: integer(config.recoveryFrameBytes ?? RECOVERY_FRAME_BYTES,
+      'reserved bytes per open recovery frame', 0, hotBytes),
     reaches,
     recipients: readRecipients(config.recipients, reachIds)
   };
